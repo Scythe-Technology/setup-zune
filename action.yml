@@ -1,0 +1,38 @@
+name: 'Setup zune'
+description: 'Install the zune Luau runtime and add it to PATH'
+author: 'Scythe-Technology'
+
+inputs:
+  version:
+    description: 'zune version to install (e.g., "latest", "v0.6.1", "0.6.1")'
+    required: false
+    default: 'latest'
+
+outputs:
+  version:
+    description: 'Installed zune release tag (e.g., v0.6.1)'
+    value: ${{ steps.install-unix.outputs.version || steps.install-windows.outputs.version }}
+  path:
+    description: 'Path to the installed zune runtime directory'
+    value: ${{ steps.install-unix.outputs.path || steps.install-windows.outputs.path }}
+
+runs:
+  using: 'composite'
+  steps:
+    - id: install-unix
+      if: runner.os != 'Windows'
+      shell: sh
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        ZUNE_VERSION: ${{ inputs.version }}
+      run: sh "$ACTION_PATH/scripts/install.sh"
+
+    - id: install-windows
+      if: runner.os == 'Windows'
+      shell: powershell
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        ZUNE_VERSION: ${{ inputs.version }}
+      run: |
+        powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:ACTION_PATH 'scripts\install.ps1')
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
