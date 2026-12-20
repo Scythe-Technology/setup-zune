@@ -7,6 +7,18 @@ inputs:
     description: 'zune version to install (e.g., "latest", "v0.6.1", "0.6.1")'
     required: false
     default: 'latest'
+  cache:
+    description: 'Cache zune package downloads from the host package cache (set to false to opt out)'
+    required: false
+    default: 'true'
+  cache-dependency-path:
+    description: 'Optional newline-separated path(s) to package.luau file(s) or directories used to compute the cache key (defaults to scanning the workspace for package.luau)'
+    required: false
+    default: ''
+  cache-key:
+    description: 'Optional extra key segment to partition caches (e.g., for cross-compilation targets or matrix jobs)'
+    required: false
+    default: ''
 
 outputs:
   version:
@@ -15,6 +27,12 @@ outputs:
   path:
     description: 'Path to the installed zune runtime directory'
     value: ${{ steps.install-unix.outputs.path || steps.install-windows.outputs.path }}
+  cache-hit:
+    description: 'Whether an exact match was found in the zune package cache'
+    value: ${{ steps.cache.outputs.cache-hit || 'false' }}
+  cache-path:
+    description: 'Host zune package cache directory'
+    value: ${{ steps.cache-prep-unix.outputs.path || steps.cache-prep-windows.outputs.path }}
 
 runs:
   using: 'composite'
@@ -36,3 +54,42 @@ runs:
       run: |
         powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:ACTION_PATH 'scripts\install.ps1')
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    - id: cache-prep-unix
+      if: runner.os != 'Windows' && inputs.cache == 'true'
+      shell: sh
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        ZUNE_RUNTIME_PATH: ${{ steps.install-unix.outputs.path }}
+        ZUNE_CACHE_DEPENDENCY_PATH: ${{ inputs.cache-dependency-path }}
+        ZUNE_CACHE_KEY: ${{ inputs.cache-key }}
+      run: |
+        WORK_DIR="$PWD"
+        cd "$ACTION_PATH"
+        "$ZUNE_RUNTIME_PATH/zune" run scripts/cache.luau "$WORK_DIR"
+
+    - id: cache-prep-windows
+      if: runner.os == 'Windows' && inputs.cache == 'true'
+      shell: powershell
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        ZUNE_RUNTIME_PATH: ${{ steps.install-windows.outputs.path }}
+        ZUNE_CACHE_DEPENDENCY_PATH: ${{ inputs.cache-dependency-path }}
+        ZUNE_CACHE_KEY: ${{ inputs.cache-key }}
+      run: |
+        $WorkDir = (Get-Location).Path
+        Push-Location $env:ACTION_PATH
+        try {
+          & (Join-Path $env:ZUNE_RUNTIME_PATH 'zune.exe') run scripts/cache.luau $WorkDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        } finally {
+          Pop-Location
+        }
+
+    - id: cache
+      if: inputs.cache == 'true' && (steps.cache-prep-unix.outputs.enabled == 'true' || steps.cache-prep-windows.outputs.enabled == 'true')
+      uses: actions/cache@v5
+      with:
+        path: ${{ steps.cache-prep-unix.outputs.path || steps.cache-prep-windows.outputs.path }}
+        key: ${{ steps.cache-prep-unix.outputs.key || steps.cache-prep-windows.outputs.key }}
+        restore-keys: ${{ steps.cache-prep-unix.outputs.restore-keys || steps.cache-prep-windows.outputs.restore-keys }}
